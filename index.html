@@ -59,7 +59,9 @@ canvas{display:block}
 .box button:hover:enabled,.box button:focus-visible{border-color:var(--acc);background:#e8a33d1c}
 .box button:disabled{opacity:.4;cursor:default}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:13px;color:var(--dim)}
-.keys b{color:var(--fg);font-weight:600}
+.keys b{color:var(--fg);font-weight:600;align-self:center}
+.box .keys button{margin:2px 0;padding:4px 12px}
+.opt{display:flex;align-items:center;gap:10px;margin:8px 0;cursor:pointer}
 </style>
 <div id="sneak"></div><div id="scope"></div>
 <div id="hud">
@@ -80,16 +82,14 @@ canvas{display:block}
     <button disabled>🔒 Mission 2 · Botschaft (in Arbeit)</button>
   </div>
   <p id="best"></p>
-  <div class="keys">
-    <b>WASD / Maus</b><span>Bewegen, umsehen (Shift sprinten, C ducken)</span>
-    <b>Linksklick</b><span>Schießen (AK: gedrückt halten)</span>
-    <b>Rechtsklick / Q</b><span>Zielen (dabei kannst du schießen)</span>
-    <b>E</b><span>Würgen (halten, von hinten oder vorne), plündern, benutzen</span>
-    <b>G</b><span>Person tragen / ablegen, Stab fallen lassen</span>
-    <b>1 / 2</b><span>Waffe wechseln</span>
-    <b>Esc</b><span>Pause</span>
-  </div>
-</div></div>
+  <p>Einstellungen</p>
+  <label class="opt">Lautstärke <input id="vol" type="range" min="0" max="100"> <span id="volv"></span></label>
+  <label class="opt"><input id="toggle" type="checkbox"> Schleichen: einmal drücken = an, nochmal drücken = aus</label>
+  <p>Tasten: anklicken, dann die neue Taste drücken (Esc bricht ab)</p>
+  <div class="keys" id="binds"></div>
+  <p id="bindmsg"></p>
+  <button id="defaults">Tasten zurücksetzen</button>
+  <p>Maus: umsehen · Linksklick schießen · Rechtsklick zielen · Esc Pause</p></div>
 
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
@@ -264,20 +264,64 @@ const rods=[[6.5,26],[-11,19],[22,-18]].map(([x,z])=>{
   m.rotation.z=Math.PI/2;m.position.y=.06;g.add(m);return {g,x,z,taken:false};
 });
 
+/* ---------- Einstellungen ---------- */
+const ACTIONS=[['KeyW','Vorwärts'],['KeyS','Rückwärts'],['KeyA','Links'],['KeyD','Rechts'],['ShiftLeft','Sprinten'],['KeyC','Schleichen'],['KeyE','Benutzen / Würgen'],['KeyG','Tragen / Ablegen'],['KeyQ','Zielen'],['Digit1','Waffe 1'],['Digit2','Waffe 2']];
+const defaults=()=>Object.fromEntries(ACTIONS.map(([id])=>[id,id]));
+const cfg={binds:defaults(),vol:80,toggle:true};
+try{const c=JSON.parse(localStorage.getItem('shadowCfg'));if(c){Object.assign(cfg.binds,c.binds);cfg.vol=c.vol??80;cfg.toggle=c.toggle??true}}catch{}
+const save=()=>{try{localStorage.setItem('shadowCfg',JSON.stringify(cfg))}catch{}};
+const keyName=c=>({ShiftLeft:'Shift links',ShiftRight:'Shift rechts',Space:'Leertaste',CapsLock:'Feststelltaste',Tab:'Tab',KeyY:'Z',KeyZ:'Y',ArrowUp:'Pfeil hoch',ArrowDown:'Pfeil runter',ArrowLeft:'Pfeil links',ArrowRight:'Pfeil rechts'})[c]||c.replace(/^(Key|Digit)/,'');
+const label=t=>{const k=id=>keyName(cfg.binds[id]);return t.replace(/\[E( halten)?\]/g,(m,h)=>`[${k('KeyE')}${h||''}]`).replace(/\[G\]/g,()=>`[${k('KeyG')}]`).replace(/\(C\)/g,()=>`(${k('KeyC')})`).replace(/\(G\)/g,()=>`(${k('KeyG')})`).replace(/(mit |^)G\b/g,(m,p)=>p+k('KeyG')).replace(/\. G lässt/g,()=>`. ${k('KeyG')} lässt`).replace('1 / 2',()=>`${k('Digit1')} / ${k('Digit2')}`)};
+// übersetzt die gedrückte Taste in die Standardtaste, mit der das Spiel rechnet
+function canon(code){
+  const hit=ACTIONS.find(([id])=>cfg.binds[id]===code);
+  if(hit)return hit[0];
+  return ACTIONS.some(([id])=>id===code)?null:code;
+}
+let waiting=null;
+function showBinds(){
+  $('binds').innerHTML='';
+  ACTIONS.forEach(([id,name])=>{
+    const n=document.createElement('b'),b=document.createElement('button');
+    n.textContent=name;b.textContent=waiting===id?'Taste drücken …':keyName(cfg.binds[id]);
+    b.onclick=()=>{waiting=id;$('bindmsg').textContent='';b.blur();showBinds()};
+    $('binds').append(n,b);
+  });
+}
+addEventListener('keydown',e=>{
+  if(!waiting)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(/^(Control|Meta|Alt|F\d)/.test(e.code)){$('bindmsg').textContent='Diese Taste geht nicht, weil der Browser sie selbst benutzt.';return}
+  if(e.code!=='Escape'){
+    const other=ACTIONS.find(([id])=>id!==waiting&&cfg.binds[id]===e.code);
+    if(other)cfg.binds[other[0]]=cfg.binds[waiting];
+    cfg.binds[waiting]=e.code;save();
+  }
+  waiting=null;showBinds();
+},true);
+showBinds();
+$('defaults').onclick=()=>{cfg.binds=defaults();waiting=null;save();showBinds()};
+$('vol').value=cfg.vol;$('volv').textContent=cfg.vol+' %';
+$('vol').oninput=e=>{cfg.vol=+e.target.value;$('volv').textContent=cfg.vol+' %';if(master)master.gain.value=cfg.vol/100;save()};
+$('toggle').checked=cfg.toggle;
+$('toggle').onchange=e=>{cfg.toggle=e.target.checked;if(P)P.crouch=false;save()};
+// Nachfrage, bevor der Tab während einer Mission geschlossen wird (Strg+W)
+addEventListener('beforeunload',e=>{if(P&&!over){e.preventDefault();e.returnValue=''}});
+
 /* ---------- Ton ---------- */
-let ac;
+let ac,master;
 function sound(freq,dur,vol,type='sine',slide=0){
   if(!ac)return; const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
   o.type=type;o.frequency.setValueAtTime(freq,t); if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+dur);
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
-  o.connect(g).connect(ac.destination);o.start();o.stop(t+dur);
+  o.connect(g).connect(master);o.start();o.stop(t+dur);
 }
 function noise(dur,vol,cut,loop){
   if(!ac)return; const b=ac.createBuffer(1,ac.sampleRate*(loop?2:dur),ac.sampleRate),d=b.getChannelData(0);
   for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(loop?1:1-i/d.length);
   const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
   s.buffer=b;s.loop=!!loop;f.type='lowpass';f.frequency.value=cut;g.gain.value=vol;
-  s.connect(f).connect(g).connect(ac.destination);s.start();
+  s.connect(f).connect(g).connect(master);s.start();
 }
 
 /* ---------- Waffen ---------- */
@@ -388,7 +432,7 @@ const fill=new THREE.PointLight(0xbfd4ff,.9,1.3,1.5);fill.position.set(-.15,.2,-
 let P,guards=[],difficulty=1,running=false,over=false,keys={},tracers=[],msgT=0,lmb=false,rmb=false;
 const item=id=>({id,ammo:W[id].ammo});
 function reset(d){
-  difficulty=d; guards.forEach(g=>scene.remove(g.g)); guards=routes.map(makeGuard);
+  difficulty=d; guards.forEach(g=>{scene.remove(g.g); g.g.traverse(o=>o.geometry?.dispose())}); guards=routes.map(makeGuard);
   cams.forEach(c=>{c.broken=false;c.sus=0;c.t=0;c.fixer=null});
   lamps.forEach(l=>{l.on=true;l.l.intensity=38;l.bulb.material.emissiveIntensity=1.4});
   genLamp.material.color.set(0x39d353);genLamp.material.emissive.set(0x39d353);screen.material.emissiveIntensity=1.4;
@@ -397,7 +441,7 @@ function reset(d){
   $('end').style.display='none';
   keys={};lmb=rmb=false;over=false;say('Geduckt (C) bist du lautlos. Lass niemanden liegen, wo man ihn findet.',7);
 }
-function say(t,s=4){$('msg').textContent=t;msgT=s}
+function say(t,s=4){$('msg').textContent=label(t);msgT=s}
 const eye=()=>new THREE.Vector3(P.x,P.h,P.z);
 const awake=g=>g.state!=='asleep'&&g.state!=='dead';
 const weapon=()=>P.inv[P.cur];
@@ -530,7 +574,7 @@ function interact(dt){
       if(dist&&!hits(nx,nz,.3,0,1.2)){P.x=nx;P.z=nz}
       if(P.hold>=time){sleep(victim);P.hold=0;keys.KeyE=false;text=''}
     }else P.hold=0;
-    $('prompt').textContent=text;return;
+    $('prompt').textContent=label(text);return;
   }
   const rod=!P.rod&&!P.carry&&rods.find(o=>!o.taken&&near(o.x,o.z,1.6));
   const gate=P.rod&&gates.find(c=>!c.jam&&near(c.x,c.z,2.6));
@@ -555,7 +599,7 @@ function interact(dt){
       else if(Math.random()<dt*12)burst(-25.9,1.3,-6,3);
       if(P.hold>=need){use();P.hold=0;keys.KeyE=false;P.working=''}}
   }else P.hold=0;
-  $('prompt').textContent=text;
+  $('prompt').textContent=label(text);
 }
 function finish(win,why){
   over=true;running=false;document.exitPointerLock?.();
@@ -601,7 +645,7 @@ function menu(title){
 function lock(){try{renderer.domElement.requestPointerLock()?.catch?.(()=>{})}catch{}}
 function start(){
   $('menu').style.display='none';$('hud').style.display='block';running=true;keys={};lmb=rmb=false;
-  if(!ac){try{ac=new AudioContext();noise(2,.035,1400,true)}catch{}}
+  if(!ac){try{ac=new AudioContext();master=ac.createGain();master.gain.value=cfg.vol/100;master.connect(ac.destination);noise(2,.035,1400,true)}catch{}}
   ac?.resume();lock();
 }
 document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{reset(+b.dataset.d);start()});
@@ -615,14 +659,16 @@ Object.entries(W).forEach(([id,w])=>{
 /* ---------- Eingabe ---------- */
 function swap(i){if(P.inv[i]&&i!==P.cur&&!P.carry&&!P.act){P.cur=i;P.swap=1;sound(260,.12,.08,'square');P.cd=.4;P.qaim=false}}
 addEventListener('keydown',e=>{
-  if(!running)return; keys[e.code]=true;
-  if(!e.repeat&&e.code==='KeyG')carry();
-  if(!e.repeat&&e.code==='KeyQ')P.qaim=!P.qaim;
-  if(e.code==='Digit1')swap(0); if(e.code==='Digit2')swap(1);
-  if(e.code==='Escape'||e.code==='KeyP'){running=false;menu('Pause')}
+  if(!running)return; const c=canon(e.code); if(c)keys[c]=true;
+  if(!e.repeat&&c==='KeyG')carry();
+  if(!e.repeat&&c==='KeyQ')P.qaim=!P.qaim;
+  if(!e.repeat&&c==='KeyC'&&cfg.toggle)P.crouch=!P.crouch;
+  if(c==='Digit1')swap(0); if(c==='Digit2')swap(1);
+  if(e.code==='Tab')e.preventDefault();
+  if(e.code==='Escape'||c==='KeyP'){running=false;menu('Pause')}
   if(e.code.startsWith('Arrow')||e.code==='Space')e.preventDefault();
 });
-addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('keyup',e=>{const c=canon(e.code);if(c)keys[c]=false});
 addEventListener('wheel',()=>{if(running)swap(1-P.cur)});
 addEventListener('contextmenu',e=>e.preventDefault());
 let locked=false;
@@ -644,7 +690,7 @@ document.addEventListener('pointerlockchange',()=>{
 
 /* ---------- Schleife ---------- */
 function movePlayer(dt){
-  const crouch=keys.KeyC||hits(P.x,P.z,.3,1.2,1.85);
+  const crouch=(cfg.toggle?P.crouch:keys.KeyC)||hits(P.x,P.z,.3,1.2,1.85);
   P.h+=((crouch?1.0:1.7)-P.h)*Math.min(1,dt*10);
   if((P.noiseT-=dt)<=0)P.noise=0;
   P.moving=0;P.sprint=false;
